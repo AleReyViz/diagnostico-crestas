@@ -38,6 +38,7 @@ function toast(m) { const t = $("#toast"); t.textContent = m; t.hidden = false; 
 const seg = ms => ms == null || isNaN(ms) ? "—" : (ms / 1000).toFixed(1).replace(".", ",") + " s";
 const pct = (v, d = 1) => v == null || isNaN(v) ? "—" : v.toFixed(d).replace(".", ",") + " %";
 const fecha = iso => { try { return new Date(iso).toLocaleString("es-PE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }); } catch { return iso || ""; } };
+const aLocal = iso => { const d = new Date(iso); if (isNaN(d)) return ""; const p = n => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 const diaClave = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("en-CA"); };
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
@@ -268,7 +269,9 @@ function pintarModal() {
       <label class="campo">ID gallina<input type="text" id="d-codigo" class="mono" value="${esc(x.codigo)}" autocapitalize="characters"></label>
       <label class="campo">Galpón<input type="text" id="d-galpon" value="${esc(x.galpon)}"></label>
       <label class="campo">Jaula / hilera<input type="text" id="d-jaula" value="${esc(x.jaula)}"></label>
+      <label class="campo" style="grid-column:1/-1">Fecha y hora de la inspección<input type="datetime-local" id="d-fecha" value="${aLocal(x.t_fin)}" max="${aLocal(new Date().toISOString())}"></label>
     </div>
+    ${x.fecha_editada ? `<p class="small muted">Fecha corregida por ${esc(x.fecha_editada.por)} (${fecha(x.fecha_editada.t)}) · fecha original: ${fecha(x.fecha_original)}</p>` : ""}
     <hr class="separador"><h3>Revisión del veterinario</h3>
     ${x.revision ? `<div class="aviso f-${r.veterinario === "enferma" ? "enf" : "sana"}">${ic(r.veterinario === "enferma" ? "pulso" : "check")}<span>Revisado el ${fecha(r.t)}: <b>${r.veterinario === "enferma" ? esc(r.enfermedad || "Enfermedad confirmada") : "sin enfermedad"}</b>${r.nota ? ` · ${esc(r.nota)}` : ""}</span></div>` : esAlerta(x) ? `<div class="aviso f-sosp">${ic("alerta")}<span>Alerta pendiente: el veterinario debe evaluar a esta gallina.</span></div>` : ""}
     <div class="seg" role="group" aria-label="Diagnóstico del veterinario"><button data-vet="sana" aria-pressed="${vet === "sana"}">Sin enfermedad</button><button data-vet="enferma" aria-pressed="${vet === "enferma"}">Enfermedad confirmada</button></div>
@@ -292,6 +295,15 @@ function detalleGalponero(x) {
 async function guardarDetalle() {
   const x = structuredClone(S.ins[S.modal]); if (!x) return;
   x.codigo = ($("#d-codigo").value || "").trim().toUpperCase(); x.galpon = $("#d-galpon").value.trim(); x.jaula = $("#d-jaula").value.trim();
+  const fNueva = $("#d-fecha")?.value;
+  if (fNueva && fNueva !== aLocal(x.t_fin)) {
+    const fin = new Date(fNueva);
+    if (isNaN(fin) || fin > new Date()) return toast("Revisa la fecha: no puede ser posterior a hoy.");
+    // Se conserva la fecha original y quién la corrigió; el tiempo de detección no cambia.
+    x.fecha_original = x.fecha_original || x.t_fin;
+    x.t_fin = fin.toISOString(); x.t_inicio = new Date(fin - (x.ms_total || 0)).toISOString();
+    x.fecha_editada = { por: nombreDe(), por_uid: S.uid, t: new Date().toISOString() };
+  }
   const vet = S.modal_vet ?? x.revision?.veterinario ?? null;
   const nota = $("#d-nota").value.trim(), enf = $("#d-enf")?.value || "";
   if (vet) {
@@ -540,11 +552,11 @@ function vCuenta() {
 function csvCelda(v) { const s = String(v ?? ""); return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
 function exportar() {
   const filas = [["id_gallina", "galpon", "jaula", "fecha_hora", "estado", "probabilidad_enfermedad", "tiempo_deteccion_s", "tiempo_analisis_s",
-    "confianza_yolo", "registrado_por", "revision_veterinario", "revisado_por", "enfermedad", "decision", "nota", "fecha_revision", "umbral"]];
+    "confianza_yolo", "registrado_por", "revision_veterinario", "revisado_por", "enfermedad", "decision", "nota", "fecha_revision", "umbral", "fecha_original"]];
   for (const x of Object.values(S.ins).sort((a, b) => a.t_fin.localeCompare(b.t_fin))) {
     const r = x.revision || {};
     filas.push([x.codigo, x.galpon, x.jaula, x.t_fin, estadoDe(x.prob).txt, x.prob, (x.ms_total / 1000).toFixed(2), (x.ms_modelos / 1000).toFixed(2),
-      x.conf_yolo ?? "", x.creado_por_nombre || "", r.veterinario || "", r.por || "", r.enfermedad || "", r.decision || (pendiente(x) ? "pendiente" : ""), r.nota || "", r.t || "", x.umbral]);
+      x.conf_yolo ?? "", x.creado_por_nombre || "", r.veterinario || "", r.por || "", r.enfermedad || "", r.decision || (pendiente(x) ? "pendiente" : ""), r.nota || "", r.t || "", x.umbral, x.fecha_original || ""]);
   }
   try { Almacen.descargar(`diagnosticos_crestas_${new Date().toISOString().slice(0, 10)}.csv`, "﻿" + filas.map(r => r.map(csvCelda).join(",")).join("\r\n")); toast("Reporte exportado"); }
   catch { toast("No se pudo exportar."); }
