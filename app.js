@@ -12,6 +12,7 @@ const UMBRAL = 0.15;      // calibrado en validación con este motor (sensibilid
 const ALTA = 0.30;        // entre UMBRAL y ALTA el caso se muestra como "Sospechosa"
 const POR_PAGINA = 10;
 const ENFERMEDADES = ["Bronquitis infecciosa aviar", "Enfermedad de Newcastle", "Influenza aviar", "Viruela aviar", "Coriza infecciosa", "Cólera aviar", "Otra"];
+const GRUPOS = { S: "S · Sana según el veterinario", E: "E · Enferma según el veterinario" };
 const PASOS = ["Preparación de la imagen", "Segmentación de la cresta (YOLO)", "Recorte y medidas de color", "Redimensionamiento 224 × 224", "Clasificación CNN"];
 
 /* ===================== Estado ===================== */
@@ -24,7 +25,7 @@ const S = {
   filtro: { texto: "", estado: "todos", periodo: "30", pagina: 1 },
   pestanaAlertas: "pendientes", periodoEst: "30",
   cap: { fase: "listo", paso: -1, doc: null, error: "" },
-  ubic: lsGet("ubic", { galpon: "", jaula: "" }),
+  ubic: { galpon: "", jaula: "", codigo: "", grupo: "", ...lsGet("ubic", {}) },
   modal: null, confirmarBorrar: false, graficos: []
 };
 
@@ -205,7 +206,7 @@ function vDiagnosticos() {
   const vista = filas.slice((S.filtro.pagina - 1) * POR_PAGINA, S.filtro.pagina * POR_PAGINA);
   const f = S.filtro;
   const opt = (v, t, sel) => `<option value="${v}" ${sel === v ? "selected" : ""}>${t}</option>`;
-  const ubic = x => [x.galpon, x.jaula].filter(Boolean).join(" · ") || "Sin ubicación";
+  const ubic = x => [x.galpon, x.jaula, x.grupo ? "Grupo " + x.grupo : ""].filter(Boolean).join(" · ") || "Sin ubicación";
   const vet = esVet();
   return `
   <div class="cabecera"><div><h1>${vet ? "Registro de diagnósticos" : "Mis capturas"}</h1><p>${vet ? `Historial de análisis de crestas de las aves${S.nube ? " registrado por todo el equipo" : " de este dispositivo"}.` : "Tus capturas y la revisión del veterinario."}</p></div>
@@ -269,7 +270,8 @@ function pintarModal() {
       <label class="campo">ID gallina<input type="text" id="d-codigo" class="mono" value="${esc(x.codigo)}" autocapitalize="characters"></label>
       <label class="campo">Galpón<input type="text" id="d-galpon" value="${esc(x.galpon)}"></label>
       <label class="campo">Jaula / hilera<input type="text" id="d-jaula" value="${esc(x.jaula)}"></label>
-      <label class="campo" style="grid-column:1/-1">Fecha y hora de la inspección<input type="datetime-local" id="d-fecha" value="${aLocal(x.t_fin)}" max="${aLocal(new Date().toISOString())}"></label>
+      <label class="campo">Grupo según veterinario<select id="d-grupo"><option value="">Sin especificar</option>${Object.entries(GRUPOS).map(([k, t]) => `<option value="${k}" ${x.grupo === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label class="campo" style="grid-column:2/-1">Fecha y hora de la inspección<input type="datetime-local" id="d-fecha" value="${aLocal(x.t_fin)}" max="${aLocal(new Date().toISOString())}"></label>
     </div>
     ${x.fecha_editada ? `<p class="small muted">Fecha corregida por ${esc(x.fecha_editada.por)} (${fecha(x.fecha_editada.t)}) · fecha original: ${fecha(x.fecha_original)}</p>` : ""}
     <hr class="separador"><h3>Revisión del veterinario</h3>
@@ -285,7 +287,7 @@ function pintarModal() {
 }
 function detalleGalponero(x) {
   const r = x.revision;
-  return `<div class="datos" style="margin:0"><div>ID gallina<b>${esc(x.codigo || "Sin código")}</b></div><div>Ubicación<b>${esc([x.galpon, x.jaula].filter(Boolean).join(" · ") || "—")}</b></div></div>
+  return `<div class="datos" style="margin:0"><div>ID gallina<b>${esc(x.codigo || "Sin código")}</b></div><div>Ubicación<b>${esc([x.galpon, x.jaula].filter(Boolean).join(" · ") || "—")}</b></div><div>Grupo según veterinario<b>${x.grupo ? esc(GRUPOS[x.grupo]) : "Sin especificar"}</b></div></div>
     <hr class="separador"><h3>Revisión del veterinario</h3>
     ${r ? `<div class="aviso f-${r.veterinario === "enferma" ? "enf" : "sana"}">${ic(r.veterinario === "enferma" ? "pulso" : "check")}<span><b>${r.veterinario === "enferma" ? esc(r.enfermedad || "Enfermedad confirmada") : "Sin enfermedad: falsa alarma"}</b>${r.por ? ` · ${esc(r.por)}` : ""} · ${fecha(r.t)}</span></div>
       ${r.nota ? `<div class="tarjeta" style="box-shadow:none"><span class="muted small">Indicación del veterinario</span><p style="margin-top:4px">${esc(r.nota)}</p></div>` : ""}`
@@ -294,7 +296,7 @@ function detalleGalponero(x) {
 }
 async function guardarDetalle() {
   const x = structuredClone(S.ins[S.modal]); if (!x) return;
-  x.codigo = ($("#d-codigo").value || "").trim().toUpperCase(); x.galpon = $("#d-galpon").value.trim(); x.jaula = $("#d-jaula").value.trim();
+  x.codigo = ($("#d-codigo").value || "").trim().toUpperCase(); x.galpon = $("#d-galpon").value.trim(); x.jaula = $("#d-jaula").value.trim(); x.grupo = $("#d-grupo")?.value || "";
   const fNueva = $("#d-fecha")?.value;
   if (fNueva && fNueva !== aLocal(x.t_fin)) {
     const fin = new Date(fNueva);
@@ -340,7 +342,9 @@ function vCapturar() {
   <div class="tarjeta"><h3>Datos de la inspección</h3><div class="formulario" style="margin-top:12px">
     <label class="campo">Galpón<input type="text" id="u-galpon" value="${esc(S.ubic.galpon)}" placeholder="Galpón 1"></label>
     <label class="campo">Jaula / hilera<input type="text" id="u-jaula" value="${esc(S.ubic.jaula)}" placeholder="Hilera B, jaula 14"></label>
-    <label class="campo">ID gallina (opcional)<input type="text" id="u-codigo" class="mono" placeholder="G120" autocapitalize="characters"></label></div></div>
+    <label class="campo">ID gallina<input type="text" id="u-codigo" class="mono" style="text-transform:uppercase" placeholder="G001" autocapitalize="characters" value="${esc(S.ubic.codigo)}"></label>
+    <label class="campo">Grupo según veterinario<select id="u-grupo"><option value="">Sin especificar</option>${Object.entries(GRUPOS).map(([k, t]) => `<option value="${k}" ${S.ubic.grupo === k ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>
+    <p class="small muted" id="u-conteo" style="margin-top:8px">${conteoCapturas()}</p></div>
   <div class="opciones-captura">
     <div class="opcion"><div class="ico f-brand">${ic("camara")}</div><h3>Capturar foto</h3><p class="muted small">Abre la cámara del dispositivo</p>
       <label class="btn primario ${deshab}">${ic("camara")}<span class="largo">Abrir cámara</span><span class="corto">Cámara</span><input type="file" accept="image/*" capture="environment" data-foto="captura" ${deshab ? "disabled" : ""}></label></div>
@@ -355,6 +359,11 @@ function pasosHTML() {
     const est = c.fase === "resultado" || i < c.paso ? "listo" : (i === c.paso && c.fase === "procesando" ? "activo" : "");
     return `<div class="paso ${est}"><div class="fila"><span>${t}</span><span>${est === "listo" ? "100 %" : est === "activo" ? "en curso" : "0 %"}</span></div><div class="barra"><i></i></div></div>`;
   }).join("");
+}
+function conteoCapturas() {
+  const c = (S.ubic.codigo || "").trim().toUpperCase(); if (!c) return "Usa el mismo ID en las 3 capturas de una gallina (por ejemplo, G001), sin el número de foto.";
+  const n = Object.values(S.ins).filter(x => (x.codigo || "") === c).length;
+  return `Capturas registradas con el ID <b>${esc(c)}</b>: ${n}${n >= 3 ? " · ya tiene 3 capturas" : ""}`;
 }
 let tInicio = {};
 async function procesarFoto(origen, file) {
@@ -376,7 +385,7 @@ async function procesarFoto(origen, file) {
   try {
     const recorte_url = await subirRecorte(r.recorte);
     const ahora = new Date();
-    const doc = { modo: "rutina", codigo, galpon: S.ubic.galpon, jaula: S.ubic.jaula,
+    const doc = { modo: "rutina", codigo, grupo: S.ubic.grupo || "", galpon: S.ubic.galpon, jaula: S.ubic.jaula,
       prob: +r.prob.toFixed(4), resultado: r.prob >= UMBRAL ? "enferma" : "sana", confianza_baja: r.prob >= UMBRAL && r.prob < ALTA,
       umbral: UMBRAL, conf_yolo: +r.confYolo.toFixed(3), color: r.color.map(v => +v.toFixed(2)),
       t_inicio: new Date(ahora - ms_total).toISOString(), t_fin: ahora.toISOString(), ms_total: Math.round(ms_total), ms_modelos: Math.round(r.ms_modelos),
@@ -552,11 +561,11 @@ function vCuenta() {
 function csvCelda(v) { const s = String(v ?? ""); return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
 function exportar() {
   const filas = [["id_gallina", "galpon", "jaula", "fecha_hora", "estado", "probabilidad_enfermedad", "tiempo_deteccion_s", "tiempo_analisis_s",
-    "confianza_yolo", "registrado_por", "revision_veterinario", "revisado_por", "enfermedad", "decision", "nota", "fecha_revision", "umbral", "fecha_original"]];
+    "confianza_yolo", "registrado_por", "revision_veterinario", "revisado_por", "enfermedad", "decision", "nota", "fecha_revision", "umbral", "fecha_original", "grupo_veterinario"]];
   for (const x of Object.values(S.ins).sort((a, b) => a.t_fin.localeCompare(b.t_fin))) {
     const r = x.revision || {};
     filas.push([x.codigo, x.galpon, x.jaula, x.t_fin, estadoDe(x.prob).txt, x.prob, (x.ms_total / 1000).toFixed(2), (x.ms_modelos / 1000).toFixed(2),
-      x.conf_yolo ?? "", x.creado_por_nombre || "", r.veterinario || "", r.por || "", r.enfermedad || "", r.decision || (pendiente(x) ? "pendiente" : ""), r.nota || "", r.t || "", x.umbral, x.fecha_original || ""]);
+      x.conf_yolo ?? "", x.creado_por_nombre || "", r.veterinario || "", r.por || "", r.enfermedad || "", r.decision || (pendiente(x) ? "pendiente" : ""), r.nota || "", r.t || "", x.umbral, x.fecha_original || "", x.grupo || ""]);
   }
   try { Almacen.descargar(`diagnosticos_crestas_${new Date().toISOString().slice(0, 10)}.csv`, "﻿" + filas.map(r => r.map(csvCelda).join(",")).join("\r\n")); toast("Reporte exportado"); }
   catch { toast("No se pudo exportar."); }
@@ -608,12 +617,14 @@ document.addEventListener("change", ev => {
   if (el.id === "f-estado") { S.filtro.estado = el.value; S.filtro.pagina = 1; return render(); }
   if (el.id === "f-periodo") { S.filtro.periodo = el.value; S.filtro.pagina = 1; return render(); }
   if (el.id === "e-periodo") { S.periodoEst = el.value; return render(); }
+  if (el.id === "u-grupo") { S.ubic.grupo = el.value; lsSet("ubic", S.ubic); return; }
 });
 document.addEventListener("input", ev => {
   const el = ev.target;
   if (el.id === "f-texto") { S.filtro.texto = el.value; S.filtro.pagina = 1; clearTimeout(el._t); el._t = setTimeout(() => { const pos = el.selectionStart; render(); const n = $("#f-texto"); n.focus(); n.setSelectionRange(pos, pos); }, 250); }
   if (el.id === "u-galpon") { S.ubic.galpon = el.value; lsSet("ubic", S.ubic); }
   if (el.id === "u-jaula") { S.ubic.jaula = el.value; lsSet("ubic", S.ubic); }
+  if (el.id === "u-codigo") { S.ubic.codigo = el.value.trim().toUpperCase(); lsSet("ubic", S.ubic); const n = $("#u-conteo"); if (n) n.innerHTML = conteoCapturas(); }
 });
 document.addEventListener("submit", async ev => {
   if (ev.target.id === "f-usuario") { ev.preventDefault(); return crearUsuario(ev.target); }
