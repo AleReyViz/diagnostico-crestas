@@ -257,3 +257,11 @@ td .sub{display:block;font-size:.76rem;color:var(--muted);font-weight:500}
   .cabecera .acciones .btn span.ocultable,.cabecera .acciones button span.ocultable{display:none}
 }
 @media (prefers-reduced-motion: reduce){ .spin,.paso.activo .barra i{animation:none} .paso .barra i{transition:none} }
+
+/* Foto con la cresta delimitada (contorno + recuadro de YOLO) */
+.resultado.con-foto{grid-template-columns:minmax(0,300px) 1fr;align-items:start}
+.visor{display:flex;flex-direction:column;gap:8px;min-width:0}
+.resultado .visor img.anotada,.modal .visor img.anotada{width:100%;height:auto;max-height:420px;object-fit:contain;background:#000;border-radius:var(--r)}
+.visor .rec{display:flex;align-items:center;gap:10px;font-size:.8rem;color:var(--muted)}
+.resultado .visor .rec img,.modal .visor .rec img{width:64px;height:64px;flex:none;object-fit:contain;background:#000;border-radius:8px}
+@media (max-width:760px){.resultado.con-foto{grid-template-columns:1fr}}

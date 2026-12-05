@@ -179,18 +179,21 @@
     const foto = lienzo(bw, bh); foto.getContext("2d").drawImage(fuente, X0, Y0, bw, bh, 0, 0, bw, bh);
     const src = foto.getContext("2d").getImageData(0, 0, bw, bh);
     const mv = (u, v) => (u < 0 || v < 0 || u >= LADO || v >= LADO) ? 0 : M[v * LADO + u];
-    const dst = new ImageData(bw, bh);
+    const dst = new ImageData(bw, bh), enMascara = new Uint8Array(bw * bh);
     for (let y = 0; y < bh; y++) {
       const v = (Y0 + y) * r + py, v0 = Math.floor(v), fv = v - v0;
       for (let x = 0; x < bw; x++) {
         const u = (X0 + x) * r + px, u0 = Math.floor(u), fu = u - u0;
         const val = (1 - fu) * (1 - fv) * mv(u0, v0) + fu * (1 - fv) * mv(u0 + 1, v0) + (1 - fu) * fv * mv(u0, v0 + 1) + fu * fv * mv(u0 + 1, v0 + 1);
         const i = (y * bw + x) * 4;
-        if (val >= 0.5) { dst.data[i] = src.data[i]; dst.data[i + 1] = src.data[i + 1]; dst.data[i + 2] = src.data[i + 2]; }
+        if (val >= 0.5) { enMascara[y * bw + x] = 1; dst.data[i] = src.data[i]; dst.data[i + 1] = src.data[i + 1]; dst.data[i + 2] = src.data[i + 2]; }
         dst.data[i + 3] = 255;
       }
     }
     const recorte = lienzo(bw, bh); recorte.getContext("2d").putImageData(dst, 0, 0);
+    // Máscara de la cresta en la foto original (para dibujar su contorno) y recuadro de YOLO en la foto original
+    const mascaraFoto = { x: X0, y: Y0, w: bw, h: bh, m: enMascara };
+    const cajaFoto = [aO(res.caja[0]), bO(res.caja[1]), aO(res.caja[2]), bO(res.caja[3])];
 
     // procesar como en el notebook: reducir a 128, medir color, centrar en cuadrado negro, 224x224
     const base = { w: bw, h: bh, d: dst.data };
@@ -214,7 +217,7 @@
     for (let p = 0, q = 0; p < img224.d.length; p += 4) { rgb[q++] = img224.d[p]; rgb[q++] = img224.d[p + 1]; rgb[q++] = img224.d[p + 2]; }
     const prob = tf.tidy(() => clf.execute({ imagen: tf.tensor4d(rgb, [1, TAM, TAM, 3]), color: tf.tensor2d([color]) }).dataSync()[0]);
     const t_clf = performance.now() - t1;
-    return { encontrada: true, prob, confYolo: res.conf, color, recorte, entrada224: c224, chico, ms_modelos: t_yolo + t_clf };
+    return { encontrada: true, prob, confYolo: res.conf, color, recorte, mascaraFoto, cajaFoto, entrada224: c224, chico, ms_modelos: t_yolo + t_clf };
   }
 
   global.MotorCrestas = { cargar, diagnosticar, medidasColor, _pil: { thumbnailPIL, resamplePIL } };

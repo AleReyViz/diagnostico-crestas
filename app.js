@@ -249,6 +249,11 @@ function paginacion(total, paginas) {
 }
 
 /* ---------- Detalle (panel lateral) ---------- */
+function visorCresta(x) {
+  if (!x.anotada_url) return `<img src="${esc(x.recorte_url || "")}" alt="Cresta analizada">`;
+  return `<div class="visor"><img class="anotada" src="${esc(x.anotada_url)}" alt="Foto con la cresta delimitada por el sistema">
+    <div class="rec"><img src="${esc(x.recorte_url || "")}" alt="Recorte analizado"><span>Recorte que analizó el clasificador (fondo negro)</span></div></div>`;
+}
 function pintarModal() {
   const m = $("#modal"); if (!m) return;
   if (!S.modal) { m.innerHTML = ""; document.body.style.overflow = ""; return; }
@@ -258,7 +263,7 @@ function pintarModal() {
   document.body.style.overflow = "hidden";
   m.innerHTML = `<div class="fondo-modal" data-acc="cerrar-modal"><div class="modal" role="dialog" aria-modal="true" aria-label="Detalle del diagnóstico" data-dentro>
     <div style="display:flex;justify-content:space-between;align-items:center"><h2>${esc(x.codigo || "Gallina sin código")}</h2><button class="icono-btn" data-acc="cerrar-modal" aria-label="Cerrar">${ic("cerrar")}</button></div>
-    <img class="grande" src="${esc(x.recorte_url || "")}" alt="Cresta analizada">
+    ${x.anotada_url ? visorCresta(x) : `<img class="grande" src="${esc(x.recorte_url || "")}" alt="Cresta analizada">`}
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">${chip(e)}${barraProb(x.prob)}</div>
     <div class="datos" style="margin:0">
       <div>Fecha<b class="num">${fecha(x.t_fin)}</b></div><div>Tiempo de detección<b class="num">${seg(x.ms_total)}</b></div>
@@ -328,7 +333,7 @@ function vCapturar() {
   }
   if (c.fase === "resultado" && c.doc) {
     const x = c.doc, e = estadoDe(x.prob);
-    bloque += `<div class="tarjeta"><div class="resultado"><img src="${esc(x.recorte_url)}" alt="Cresta analizada">
+    bloque += `<div class="tarjeta"><div class="resultado ${x.anotada_url ? "con-foto" : ""}">${visorCresta(x)}
       <div><span class="muted small">Resultado</span><div class="veredicto t-${e.cls}">${e.txt}</div>${barraProb(x.prob)}
         <div class="datos"><div>Tiempo de detección<b class="num">${seg(x.ms_total)}</b></div><div>Análisis de los modelos<b class="num">${seg(x.ms_modelos)}</b></div>
           <div>ID gallina<b>${esc(x.codigo || "Sin código")}</b></div><div>Ubicación<b>${esc([x.galpon, x.jaula].filter(Boolean).join(" · ") || "—")}</b></div></div>
@@ -376,20 +381,24 @@ async function procesarFoto(origen, file) {
   let bmp, r;
   try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
   catch { S.cap = { fase: "error", paso: -1, error: "No se pudo leer la foto. Configura la cámara en formato JPG e inténtalo de nuevo." }; render(); return; }
+  let tFin, anotada = null;
   try {
     r = await MotorCrestas.diagnosticar(bmp, i => { S.cap.paso = i; const p = $("#pasos"); if (p) p.innerHTML = pasosHTML(); });
+    tFin = performance.now();   // el tiempo de detección termina aquí: dibujar y guardar no se cuentan
+    if (r.encontrada) { try { anotada = anotarFoto(bmp, r); } catch (e) { console.warn("No se pudo dibujar el contorno", e); } }
   } catch (e) { console.error(e); S.cap = { fase: "error", paso: -1, error: "Ocurrió un error al analizar la foto. Inténtalo de nuevo." }; render(); return; }
   finally { bmp.close && bmp.close(); }
-  const ms_total = performance.now() - t0;
+  const ms_total = tFin - t0;
   if (!r.encontrada) { S.cap = { fase: "error", paso: -1, error: "No se encontró la cresta. Acércate a 20–30 cm y procura que la cresta salga completa y de perfil." }; render(); return; }
   try {
     const recorte_url = await subirRecorte(r.recorte);
+    const anotada_url = anotada ? await subirRecorte(anotada, 640, 0.8) : "";
     const ahora = new Date();
     const doc = { modo: "rutina", codigo, grupo: S.ubic.grupo || "", galpon: S.ubic.galpon, jaula: S.ubic.jaula,
       prob: +r.prob.toFixed(4), resultado: r.prob >= UMBRAL ? "enferma" : "sana", confianza_baja: r.prob >= UMBRAL && r.prob < ALTA,
       umbral: UMBRAL, conf_yolo: +r.confYolo.toFixed(3), color: r.color.map(v => +v.toFixed(2)),
       t_inicio: new Date(ahora - ms_total).toISOString(), t_fin: ahora.toISOString(), ms_total: Math.round(ms_total), ms_modelos: Math.round(r.ms_modelos),
-      estado: r.prob >= UMBRAL ? "pendiente" : "no_aplica", recorte_url, creado_por: S.uid, creado_por_nombre: nombreDe() };
+      estado: r.prob >= UMBRAL ? "pendiente" : "no_aplica", recorte_url, anotada_url, caja_yolo: r.cajaFoto.map(v => Math.round(v)), creado_por: S.uid, creado_por_nombre: nombreDe() };
     const id = "i" + ahora.getTime();
     await guardar("inspecciones", id, doc);
     S.cap = { fase: "resultado", paso: PASOS.length, doc: { ...doc, _id: id }, error: "" };
@@ -397,11 +406,45 @@ async function procesarFoto(origen, file) {
   } catch (e) { console.error(e); S.cap = { fase: "error", paso: -1, error: "El análisis terminó, pero no se pudo guardar. Revisa la conexión o tu sesión." }; }
   render();
 }
-async function subirRecorte(canvas) {
-  const k = Math.min(1, 360 / Math.max(canvas.width, canvas.height));
+/* Foto original con el contorno de la cresta (máscara de YOLO), el recuadro punteado y el resultado,
+   como en el notebook. El contorno va sin relleno para no alterar el color de la cresta. */
+const COLOR_ANOTACION = { sana: "#1fa855", sospechosa: "#e08a00", enferma: "#d62728" };
+function anotarFoto(fuente, r) {
+  const e = estadoDe(r.prob), color = COLOR_ANOTACION[e.clave] || "#1fa855";
+  const k = Math.min(1, 900 / Math.max(fuente.width, fuente.height));
+  const W = Math.round(fuente.width * k), H = Math.round(fuente.height * k);
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(fuente, 0, 0, W, H);
+  const grosor = Math.max(3, Math.round(Math.max(W, H) / 160));
+  // contorno: píxeles de la máscara que tocan un píxel de fuera
+  const M = r.mascaraFoto, dentro = (x, y) => x >= 0 && y >= 0 && x < M.w && y < M.h && M.m[y * M.w + x] === 1;
+  const paso = Math.max(1, Math.floor(1 / k / 2));
+  g.fillStyle = color;
+  for (let y = 0; y < M.h; y += paso) for (let x = 0; x < M.w; x += paso) {
+    if (!dentro(x, y)) continue;
+    if (dentro(x - paso, y) && dentro(x + paso, y) && dentro(x, y - paso) && dentro(x, y + paso)) continue;
+    g.fillRect((M.x + x) * k - grosor / 2, (M.y + y) * k - grosor / 2, grosor, grosor);
+  }
+  // recuadro de YOLO, punteado
+  const [x0, y0, x1, y1] = r.cajaFoto.map(v => v * k);
+  g.strokeStyle = color; g.lineWidth = Math.max(2, grosor * 0.6); g.setLineDash([grosor * 3, grosor * 2]);
+  g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.setLineDash([]);
+  // etiqueta: «Sana (93 %)» muestra la probabilidad de estar sana; «Enferma (78 %)», la de estar enferma
+  const p = e.clave === "sana" ? 1 - r.prob : r.prob;
+  const texto = `${e.txt} (${Math.round(p * 100)} %)`;
+  const fs = Math.max(16, Math.round(Math.max(W, H) / 32));
+  g.font = `700 ${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  const tw = g.measureText(texto).width, pad = Math.round(fs * 0.35), th = fs + pad * 2;
+  const tx = Math.min(Math.max(0, x0), W - tw - pad * 2), ty = y0 - th >= 0 ? y0 - th : Math.min(H - th, y1);
+  g.fillStyle = color; g.fillRect(tx, ty, tw + pad * 2, th);
+  g.fillStyle = "#ffffff"; g.textBaseline = "middle"; g.fillText(texto, tx + pad, ty + th / 2 + 1);
+  return c;
+}
+async function subirRecorte(canvas, maxLado = 360, calidad = 0.86) {
+  const k = Math.min(1, maxLado / Math.max(canvas.width, canvas.height));
   const c = document.createElement("canvas"); c.width = Math.round(canvas.width * k); c.height = Math.round(canvas.height * k);
   c.getContext("2d").drawImage(canvas, 0, 0, c.width, c.height);
-  const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.86));
+  const blob = await new Promise(r => c.toBlob(r, "image/jpeg", calidad));
   return await Almacen.subirImagen(blob);
 }
 async function guardar(col, id, datos) {
